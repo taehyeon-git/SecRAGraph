@@ -44,6 +44,13 @@ jobs:
 
       - name: Build pinned scanner runtime
         run: docker build --target runtime --tag secragraph:benchmark .
+      - name: Verify repaired Policy Sentry in the scanner runtime
+        run: |
+          docker run --rm --network none --read-only \
+            --security-opt no-new-privileges --cap-drop ALL \
+            --tmpfs /tmp/secragraph:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+            --mount type=bind,src="$PWD/tests/unit/scanner/real_policy_sentry_smoke.py",dst=/policy-smoke.py,readonly \
+            secragraph:benchmark /opt/checkov-venv/bin/python /policy-smoke.py
       - name: Compare rebuilt Gitleaks with verified release
         run: |
           mkdir -p build/tools/release build/tools/rebuilt build/evidence

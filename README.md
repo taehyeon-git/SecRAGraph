@@ -136,6 +136,8 @@ uv run pytest tests/unit/docs/test_documentation.py tests/e2e/test_cli.py
 
 [CI](.github/workflows/ci.yml)는 품질·단위/통합 테스트·스캐너 회귀·의존성·DAST·이미지/SBOM·Git 이력 검사를 실행합니다. [CodeQL](.github/workflows/security-scan.yml)은 별도 워크플로입니다. 둘 다 PR·`main` push·수동 실행에서 동작하며 주간 예약 실행은 없습니다. 신뢰된 `main` 실행에서 검사별 증거 아티팩트를 게시하고, 선행 작업이 모두 통과하면 합산한 파이프라인 벤치마크를 게시합니다.
 
+수정 안정판이 아직 없는 Pillow는 공식 수정 빌드를 고정해 사용합니다. Checkov의 Policy Sentry에는 상위 프로젝트의 JSON 파서 교체를 반영했습니다. 두 패키지의 [출처·라이선스·해시](https://github.com/taehyeon-git/SecRAGraph/releases/tag/dependency-builds-20261223)를 보존하고, 실제 연산과 정책 검사 회귀 테스트를 CI에서 실행합니다.
+
 ## 한계
 
 - **탐지 범위:** Python 파일 간 분석은 정적 로컬 import와 지원 함수·sink에 한정됩니다. 다른 언어의 파일 간 흐름과 복잡한 동적 호출은 놓칠 수 있습니다. DAST의 응답 비교도 불안정한 응답이나 차이가 드러나지 않는 취약점을 놓칠 수 있습니다.

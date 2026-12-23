@@ -9,10 +9,11 @@ dependencies = [
   "httpx>=0.27,<1",
   "langchain-openai>=1.6.7",
   "langgraph>=1.2.14",
+  "pillow==13.1.0.dev0",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2,<3",
   "pydantic-settings>=2,<3",
-  "pypdf>=6.21.4,<7",
+  "pypdf>=7.2.0,<8",
   "python-multipart>=0.0.9,<1",
   "pyyaml==6.0.3",
   "qdrant-client>=1.19.1",
@@ -41,6 +42,26 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# Keep repaired transitive dependencies when refreshing the application lock.
+# The SDK and LangSmith releases below replace upstream orjson with meteorjson.
+constraint-dependencies = [
+  "filelock>=4.3.0",
+  "langgraph-sdk>=0.4.17",
+  "langsmith>=0.18.2",
+]
+
+# Official fixed Pillow wheels are retained unchanged because nightly filenames
+# are overwritten upstream. See the release's provenance and license assets.
+[[tool.uv.index]]
+name = "secragraph-patched"
+url = "https://github.com/taehyeon-git/SecRAGraph/releases/download/dependency-builds-20261223/index.html"
+format = "flat"
+explicit = true
+
+[tool.uv.sources]
+pillow = { index = "secragraph-patched" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/security_review"]

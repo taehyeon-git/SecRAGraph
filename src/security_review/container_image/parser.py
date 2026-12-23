@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Literal, cast
@@ -161,6 +162,17 @@ def _package_identity(result_type: str, target: object, package: object) -> tupl
     return resource, name, installed
 
 
+def _package_path(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    normalized = _bounded_text(value, limit=512, allow_space=True).replace("\\", "/")
+    if ":" in normalized.split("/", 1)[0] or any(
+        part in {"", ".", ".."} for part in normalized.split("/")
+    ):
+        raise ImageScanError("image_report_invalid_package_path")
+    return quote(normalized, safe="/")
+
+
 def _finding_id(identity: ImageGateIdentity) -> str:
     payload = "\0".join(
         (
@@ -176,11 +188,12 @@ def _finding_id(identity: ImageGateIdentity) -> str:
 
 def _vulnerability(
     value: object, *, result_type: str, target: object, image_id: str
-) -> tuple[Finding, ImageGateIdentity]:
+) -> tuple[Finding, ImageGateIdentity, str | None]:
     if not isinstance(value, dict):
         raise ImageScanError("image_report_invalid_vulnerability")
     advisory_id = _rule_id(value.get("VulnerabilityID"))
     resource, package_name, installed = _package_identity(result_type, target, value)
+    package_path = _package_path(value.get("PkgPath"))
     severity, upstream = _severity(value.get("Severity"))
     severity_source = value.get("SeveritySource") or "trivy"
     if not isinstance(severity_source, str) or not _TYPE.fullmatch(severity_source):
@@ -210,6 +223,7 @@ def _vulnerability(
             redacted_evidence=(
                 f"Installed {package_name} {installed}; Trivy severity {upstream}"
                 f" from {severity_source}."
+                + (f" Package path: {package_path}." if package_path else "")
             ),
             confidence=Confidence.HIGH,
             cwe_ids=_cwe_ids(value.get("CweIDs")),
@@ -219,7 +233,7 @@ def _vulnerability(
         )
     except ValidationError:
         raise ImageScanError("image_report_invalid_finding") from None
-    return finding, identity
+    return finding, identity, package_path
 
 
 def _config_finding(
@@ -252,6 +266,44 @@ def _config_finding(
     return finding, identity
 
 
+def _disambiguate_package_locations(
+    entries: list[tuple[Finding, ImageGateIdentity, str | None]],
+) -> tuple[tuple[Finding, ...], tuple[ImageGateIdentity, ...]]:
+    """Qualify only colliding identities, preserving existing singleton baselines.
+
+    A group going from multiple locations to one returns to its legacy ID. Each
+    location remains in evidence; a new second severe occurrence fails the
+    unchanged gate rather than inheriting the singleton's baseline allowance.
+    """
+
+    counts = Counter(finding.id for finding, _, _ in entries)
+    findings: list[Finding] = []
+    identities: list[ImageGateIdentity] = []
+    seen_ids: set[str] = set()
+    for finding, identity, package_path in entries:
+        if counts[finding.id] > 1:
+            if identity.is_config or package_path is None:
+                raise ImageScanError("image_report_duplicate_finding")
+            resource = f"path:{package_path}#{identity.package_identity}"
+            identity = replace(identity, package_identity=resource)
+            try:
+                finding = Finding.model_validate(
+                    {
+                        **finding.model_dump(),
+                        "id": _finding_id(identity),
+                        "image_resource": resource,
+                    }
+                )
+            except ValidationError:
+                raise ImageScanError("image_report_invalid_finding") from None
+        if finding.id in seen_ids:
+            raise ImageScanError("image_report_duplicate_finding")
+        seen_ids.add(finding.id)
+        findings.append(finding)
+        identities.append(identity)
+    return tuple(findings), tuple(identities)
+
+
 def parse_trivy_json(raw: bytes, *, expected_image_id: str) -> ParsedImageReport:
     """Normalize image findings without copying arbitrary scanner evidence."""
 
@@ -273,9 +325,7 @@ def parse_trivy_json(raw: bytes, *, expected_image_id: str) -> ParsedImageReport
         raise ImageScanError("image_report_incomplete")
     seen_classes: set[str] = set()
     checked_types: set[str] = set()
-    findings: list[Finding] = []
-    identities: list[ImageGateIdentity] = []
-    seen_ids: set[str] = set()
+    entries: list[tuple[Finding, ImageGateIdentity, str | None]] = []
     vulnerability_count = 0
     config_count = 0
     for result in results:
@@ -298,35 +348,29 @@ def parse_trivy_json(raw: bytes, *, expected_image_id: str) -> ParsedImageReport
         if result_class != "config" and configurations:
             raise ImageScanError("image_report_invalid_result")
         for value in vulnerabilities:
-            finding, identity = _vulnerability(
-                value,
-                result_type=result_type,
-                target=result.get("Target"),
-                image_id=expected_image_id,
+            entries.append(
+                _vulnerability(
+                    value,
+                    result_type=result_type,
+                    target=result.get("Target"),
+                    image_id=expected_image_id,
+                )
             )
             vulnerability_count += 1
-            if finding.id in seen_ids:
-                raise ImageScanError("image_report_duplicate_finding")
-            seen_ids.add(finding.id)
-            findings.append(finding)
-            identities.append(identity)
         for value in configurations:
             finding, identity = _config_finding(
                 value, result_type=result_type, image_id=expected_image_id
             )
             config_count += 1
-            if finding.id in seen_ids:
-                raise ImageScanError("image_report_duplicate_finding")
-            seen_ids.add(finding.id)
-            findings.append(finding)
-            identities.append(identity)
-        if len(findings) > MAX_FINDINGS:
+            entries.append((finding, identity, None))
+        if len(entries) > MAX_FINDINGS:
             raise ImageScanError("image_report_too_many_findings")
     if seen_classes != {"os-pkgs", "lang-pkgs", "config"} or "python-pkg" not in checked_types:
         raise ImageScanError("image_report_incomplete")
+    findings, identities = _disambiguate_package_locations(entries)
     return ParsedImageReport(
-        findings=tuple(findings),
-        gate_identities=tuple(identities),
+        findings=findings,
+        gate_identities=identities,
         vulnerability_count=vulnerability_count,
         config_count=config_count,
         checked_types=tuple(sorted(checked_types)),

@@ -147,6 +147,28 @@ def test_new_advisory_and_severity_escalation_fail() -> None:
     assert len(evaluate_gate(_manifest([elevated]), _baseline([old])).new_severe) == 1
 
 
+@pytest.mark.parametrize("baseline_has_path", (False, True))
+def test_separate_installation_of_existing_vulnerable_package_is_blocked(
+    baseline_has_path: bool,
+) -> None:
+    old = {
+        **_identity(),
+        "result_type": "python-pkg",
+        "package_identity": "path:app/.venv/METADATA#pkg:pypi/example@1.0",
+    }
+    new = {**old, "package_identity": "path:opt/checkov/METADATA#pkg:pypi/example@1.0"}
+    manifest = _manifest([old, new])
+    verify_normalized_report(manifest, json.dumps(_report([old, new], manifest)).encode())
+    baseline_identity = (
+        old if baseline_has_path else {**old, "package_identity": "pkg:pypi/example@1.0"}
+    )
+    decision = evaluate_gate(manifest, _baseline([baseline_identity]))
+    assert decision.total_severe == 2
+    assert len(decision.new_severe) == (1 if baseline_has_path else 2)
+    assert new["package_identity"] in {item.package_identity for item in decision.new_severe}
+    assert decision.blocked
+
+
 def test_removed_baseline_finding_passes() -> None:
     decision = evaluate_gate(_manifest([]), _baseline([_identity()]))
     assert decision.total_severe == 0
