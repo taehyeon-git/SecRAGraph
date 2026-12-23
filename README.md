@@ -42,23 +42,23 @@ flowchart TB
 
   subgraph SCAN["02 · LangGraph — 검사와 정규화"]
     direction RL
-    SNAP["파일 스냅샷"] --> SAST["SAST<br/>Opengrep · Python 흐름"]
+    SNAP["파일 스냅샷"] --> SAST["SAST<br/>Opengrep<br/>Python 흐름"]
     SNAP --> SECRET["비밀정보<br/>Gitleaks"]
-    SNAP --> IAC["설정 검사<br/>Checkov · Compose"]
-    SAST --> FINDING["Finding 통합<br/>실행 상태 · 검사 범위"]
+    SNAP --> IAC["설정 검사<br/>Checkov<br/>Compose"]
+    SAST --> FINDING["Finding 통합<br/>상태 · 검사 범위"]
     SECRET --> FINDING
     IAC --> FINDING
   end
 
   subgraph EVIDENCE["03 · LangGraph — 의존성과 근거"]
     direction LR
-    OSV["SCA · OSV.dev<br/>잠금 파일의 버전"] --> CWE["공식 CWE 수집<br/>MITRE · 검증 캐시"]
-    CWE --> RAG["RAG 출처 보강<br/>Qdrant · 선택 설정"]
+    OSV["SCA · OSV.dev<br/>잠금 파일의 버전"] --> CWE["공식 CWE 수집<br/>MITRE · 캐시"]
+    CWE --> RAG["RAG 출처 보강<br/>Qdrant · 선택"]
   end
 
   subgraph OUTPUT["04 · 위험도와 결과 활용"]
     direction RL
-    REPORT["위험도 계산<br/>ScanReport 생성"] --> FORMAT["보고서<br/>JSON · Markdown · SARIF"]
+    REPORT["위험도 계산<br/>ScanReport 생성"] --> FORMAT["보고서<br/>JSON · SARIF<br/>Markdown"]
     REPORT --> STORE[("회원 보고서<br/>PostgreSQL")]
     STORE --> VIEW["웹 · API<br/>소유자별 조회"]
   end
@@ -74,10 +74,10 @@ flowchart TB
   class OSV,CWE,RAG evidence
   class REPORT,FORMAT,STORE,VIEW result
 
-  style INPUT fill:#f8fafc,stroke:#94a3b8,color:#0f172a
-  style SCAN fill:#f8fafc,stroke:#94a3b8,color:#0f172a
-  style EVIDENCE fill:#f8fafc,stroke:#94a3b8,color:#0f172a
-  style OUTPUT fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+  style INPUT fill:transparent,stroke:#94a3b8
+  style SCAN fill:transparent,stroke:#94a3b8
+  style EVIDENCE fill:transparent,stroke:#94a3b8
+  style OUTPUT fill:transparent,stroke:#94a3b8
 ```
 
 제출 코드는 실행하지 않고 파일을 읽어 검사합니다. Git 이력·테스트 API·이미지 검사는 별도의 신뢰된 CLI·CI 경로에서 실행합니다. 회원 요청으로 임의의 URL이나 이미지 빌드를 실행할 수는 없습니다.
