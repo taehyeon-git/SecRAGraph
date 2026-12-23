@@ -403,9 +403,18 @@ def test_trivy_preserves_separate_installed_package_occurrences() -> None:
     }
 
 
-def test_trivy_single_package_path_preserves_legacy_identity_and_retains_location() -> None:
+@pytest.mark.parametrize(
+    ("path", "reported_path"),
+    (
+        ("opt/checkov/METADATA", "opt/checkov/METADATA"),
+        ("opt/한글앱/METADATA", "opt/%ED%95%9C%EA%B8%80%EC%95%B1/METADATA"),
+    ),
+    ids=("ascii", "unicode"),
+)
+def test_trivy_single_package_path_preserves_legacy_identity_and_retains_location(
+    path: str, reported_path: str
+) -> None:
     image_id = "sha256:" + "a" * 64
-    path = "opt/checkov/lib/python3.11/site-packages/orjson-3.13.0.dist-info/METADATA"
     raw = _python_package_report(image_id, (path,))
     legacy_report = json.loads(raw)
     del legacy_report["Results"][1]["Vulnerabilities"][0]["PkgPath"]
@@ -414,7 +423,69 @@ def test_trivy_single_package_path_preserves_legacy_identity_and_retains_locatio
     assert parsed.gate_identities == legacy.gate_identities
     assert parsed.findings[1].id == legacy.findings[1].id
     assert parsed.findings[1].image_resource == "pkg:pypi/orjson@3.13.0"
-    assert f"Package path: {path}." in parsed.findings[1].redacted_evidence
+    assert f"Package path: {reported_path}." in parsed.findings[1].redacted_evidence
+
+
+def test_trivy_preserves_separate_unicode_package_locations() -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = ("opt/한글앱/METADATA", "opt/보안앱/METADATA")
+    parsed = parse_trivy_json(_python_package_report(image_id, paths), expected_image_id=image_id)
+    findings = tuple(item for item in parsed.findings if item.rule_id == "CVE-2026-12346")
+    assert parsed.vulnerability_count == 3
+    assert len(findings) == 2
+    assert len({finding.id for finding in findings}) == 2
+    assert {finding.image_resource for finding in findings} == {
+        "path:opt/%ED%95%9C%EA%B8%80%EC%95%B1/METADATA#pkg:pypi/orjson@3.13.0",
+        "path:opt/%EB%B3%B4%EC%95%88%EC%95%B1/METADATA#pkg:pypi/orjson@3.13.0",
+    }
+
+
+@pytest.mark.parametrize(("repeat", "accepted"), ((100, True), (120, False)))
+def test_unicode_package_locations_respect_encoded_resource_limit(
+    repeat: int, accepted: bool
+) -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = (f"opt/{'한' * repeat}/METADATA", f"opt/{'글' * repeat}/METADATA")
+    raw = _python_package_report(image_id, paths)
+    if not accepted:
+        with pytest.raises(ImageScanError, match="image_report_invalid_finding"):
+            parse_trivy_json(raw, expected_image_id=image_id)
+        return
+    parsed = parse_trivy_json(raw, expected_image_id=image_id)
+    resources = tuple(
+        item.image_resource for item in parsed.findings if item.rule_id == "CVE-2026-12346"
+    )
+    assert len(resources) == 2
+    assert all(resource is not None and len(resource) <= 1024 for resource in resources)
+
+
+@pytest.mark.parametrize(
+    "control",
+    (
+        "\x00",
+        "\t",
+        "\n",
+        "\x7f",
+        "\x85",
+        "\u061c",
+        "\u200e",
+        "\u200f",
+        "\u202a",
+        "\u202b",
+        "\u202c",
+        "\u202d",
+        "\u202e",
+        "\u2066",
+        "\u2067",
+        "\u2068",
+        "\u2069",
+    ),
+)
+def test_trivy_rejects_controls_in_unicode_package_path(control: str) -> None:
+    image_id = "sha256:" + "a" * 64
+    path = f"opt/한글앱{control}/METADATA"
+    with pytest.raises(ImageScanError, match="image_report_invalid_(package_path|field)"):
+        parse_trivy_json(_python_package_report(image_id, (path,)), expected_image_id=image_id)
 
 
 @pytest.mark.parametrize("change", ({}, {"Severity": "CRITICAL"}, {"FixedVersion": "3.14.0"}))
@@ -444,6 +515,8 @@ def test_trivy_rejects_ambiguous_duplicate_without_package_path() -> None:
         "/opt/checkov/METADATA",
         "../METADATA",
         "opt/../METADATA",
+        "opt/한글앱/../METADATA",
+        "opt/한글앱\\..\\METADATA",
         "opt/./METADATA",
         "opt//METADATA",
         "C:/METADATA",

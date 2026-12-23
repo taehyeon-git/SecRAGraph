@@ -165,7 +165,9 @@ def _package_identity(result_type: str, target: object, package: object) -> tupl
 def _package_path(value: object) -> str | None:
     if value is None or value == "":
         return None
-    normalized = _bounded_text(value, limit=512, allow_space=True).replace("\\", "/")
+    if not isinstance(value, str) or len(value) > 512 or not value.isprintable():
+        raise ImageScanError("image_report_invalid_field")
+    normalized = value.replace("\\", "/")
     if ":" in normalized.split("/", 1)[0] or any(
         part in {"", ".", ".."} for part in normalized.split("/")
     ):
