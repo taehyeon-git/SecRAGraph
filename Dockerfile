@@ -2,7 +2,7 @@
 
 # Rebuild the released Gitleaks source with a patched, checksum-verified Go
 # module graph. This is a SecRAGraph-derived binary, not the upstream asset.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:b54b2639de8c1bfe538ec5ffc45f29b1932235ac5f6d63c059853646677112d9 AS gitleaks-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS gitleaks-builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -51,12 +51,21 @@ COPY --from=gitleaks-builder /out/gitleaks /opt/scanners/gitleaks
 
 FROM python:3.11-slim-trixie@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535 AS runtime
 
-# Debian's security repository fixes both zlib advisories in the pinned base.
+# Install verified Trixie security updates without mixing Debian releases.
 # Runtime commands use the copied virtual environments. The mount command is
 # unnecessary inside the non-root service container; keep protected login and
 # essential util-linux packages intact.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+    && apt-get install -y --no-install-recommends \
+       libc-bin=2.41-12+deb13u6 \
+       libc6=2.41-12+deb13u6 \
+       libssl3t64=3.5.10-1~deb13u1 \
+       libzstd1=1.5.7+dfsg-1+deb13u1 \
+       login.defs=1:4.17.5-0+deb13u1 \
+       openssl=3.5.10-1~deb13u1 \
+       openssl-provider-legacy=3.5.10-1~deb13u1 \
+       passwd=1:4.17.5-0+deb13u1 \
+       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
     && apt-get purge -y mount \
     && rm -rf /var/lib/apt/lists/* /usr/local/lib/python3.11/site-packages
 

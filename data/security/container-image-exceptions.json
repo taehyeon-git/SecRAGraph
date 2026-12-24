@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "scanner": "trivy",
+  "scanner_version": "0.76.1",
+  "approval_reference": "https://github.com/taehyeon-git/SecRAGraph/pull/31",
+  "approved_by": "repository-owner",
+  "approved_at": "2026-12-24T05:52:46Z",
+  "expires_at": "2027-01-23T05:52:46Z",
+  "source_revision": "e5c630facebd95b56326bd07322ef8d0004c9526",
+  "reason": "Owner-approved 30-day risk acceptance for these 28 exact Debian package/advisory identities with no available Trixie fix. Findings remain visible and are not marked fixed.",
+  "identities": [
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-119586",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-120664",
+      "package_identity": "pkg:deb/debian/libssl3t64@3.5.10-1~deb13u1?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.5.10-1~deb13u1",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-120664",
+      "package_identity": "pkg:deb/debian/openssl-provider-legacy@3.5.10-1~deb13u1?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.5.10-1~deb13u1",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-120664",
+      "package_identity": "pkg:deb/debian/openssl@3.5.10-1~deb13u1?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.5.10-1~deb13u1",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-146838",
+      "package_identity": "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u6?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.41-12+deb13u6",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-146838",
+      "package_identity": "pkg:deb/debian/libc6@2.41-12%2Bdeb13u6?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.41-12+deb13u6",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-154739",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-154740",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156327",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156328",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156329",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156330",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156331",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156332",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156333",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156334",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-156335",
+      "package_identity": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "3.46.1-7+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "CVE-2026-91094",
+      "package_identity": "pkg:deb/debian/dpkg@1.22.22?arch=amd64&distro=debian-13.7",
+      "installed_version": "1.22.22",
+      "upstream_severity": "HIGH",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-071C74",
+      "package_identity": "pkg:deb/debian/liblzma5@5.8.1-1%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "5.8.1-1+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-402D17",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-414660",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-43231F",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-6EAC3E",
+      "package_identity": "pkg:deb/debian/liblzma5@5.8.1-1%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "5.8.1-1+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-AE2C66",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-BA0480",
+      "package_identity": "pkg:deb/debian/liblzma5@5.8.1-1%2Bdeb13u2?arch=amd64&distro=debian-13.7",
+      "installed_version": "5.8.1-1+deb13u2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-ED49F3",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-F88C7E",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    },
+    {
+      "result_type": "debian",
+      "advisory_id": "TEMP-0000000-FCA4C0",
+      "package_identity": "pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7",
+      "installed_version": "2.6.0-2",
+      "upstream_severity": "UNKNOWN",
+      "is_config": false
+    }
+  ]
+}

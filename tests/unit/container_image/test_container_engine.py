@@ -359,6 +359,190 @@ def test_trivy_normalizes_vulnerability_without_raw_image_config_or_description(
     assert parsed.gate_identities[0].is_config is False
 
 
+def _python_package_report(image_id: str, paths: tuple[str, ...]) -> bytes:
+    report = json.loads(_report(image_id))
+    report["Results"][1]["Vulnerabilities"] = [
+        {
+            "VulnerabilityID": "CVE-2026-12346",
+            "PkgID": "orjson@3.13.0",
+            "PkgName": "orjson",
+            "PkgPath": path,
+            "PkgIdentifier": {"PURL": "pkg:pypi/orjson@3.13.0"},
+            "InstalledVersion": "3.13.0",
+            "Severity": "HIGH",
+            "SeveritySource": "ghsa",
+        }
+        for path in paths
+    ]
+    return _json(report)
+
+
+def test_trivy_preserves_separate_installed_package_occurrences() -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = (
+        "app/.venv/lib/python3.11/site-packages/orjson-3.13.0.dist-info/METADATA",
+        "opt/checkov/lib/python3.11/site-packages/orjson-3.13.0.dist-info/METADATA",
+    )
+    parsed = parse_trivy_json(_python_package_report(image_id, paths), expected_image_id=image_id)
+    findings = tuple(item for item in parsed.findings if item.rule_id == "CVE-2026-12346")
+    assert parsed.vulnerability_count == 3
+    assert len(findings) == 2
+    assert len({finding.id for finding in findings}) == 2
+    assert {finding.image_resource for finding in findings} == {
+        f"path:{path}#pkg:pypi/orjson@3.13.0" for path in paths
+    }
+    assert {item.package_identity for item in parsed.gate_identities} == {
+        finding.image_resource for finding in parsed.findings
+    }
+    changed_image_id = "sha256:" + "b" * 64
+    reordered = parse_trivy_json(
+        _python_package_report(changed_image_id, paths[::-1]), expected_image_id=changed_image_id
+    )
+    assert {finding.id for finding in parsed.findings} == {
+        finding.id for finding in reordered.findings
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "reported_path"),
+    (
+        ("opt/checkov/METADATA", "opt/checkov/METADATA"),
+        ("opt/한글앱/METADATA", "opt/%ED%95%9C%EA%B8%80%EC%95%B1/METADATA"),
+    ),
+    ids=("ascii", "unicode"),
+)
+def test_trivy_single_package_path_preserves_legacy_identity_and_retains_location(
+    path: str, reported_path: str
+) -> None:
+    image_id = "sha256:" + "a" * 64
+    raw = _python_package_report(image_id, (path,))
+    legacy_report = json.loads(raw)
+    del legacy_report["Results"][1]["Vulnerabilities"][0]["PkgPath"]
+    legacy = parse_trivy_json(_json(legacy_report), expected_image_id=image_id)
+    parsed = parse_trivy_json(raw, expected_image_id=image_id)
+    assert parsed.gate_identities == legacy.gate_identities
+    assert parsed.findings[1].id == legacy.findings[1].id
+    assert parsed.findings[1].image_resource == "pkg:pypi/orjson@3.13.0"
+    assert f"Package path: {reported_path}." in parsed.findings[1].redacted_evidence
+
+
+def test_trivy_preserves_separate_unicode_package_locations() -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = ("opt/한글앱/METADATA", "opt/보안앱/METADATA")
+    parsed = parse_trivy_json(_python_package_report(image_id, paths), expected_image_id=image_id)
+    findings = tuple(item for item in parsed.findings if item.rule_id == "CVE-2026-12346")
+    assert parsed.vulnerability_count == 3
+    assert len(findings) == 2
+    assert len({finding.id for finding in findings}) == 2
+    assert {finding.image_resource for finding in findings} == {
+        "path:opt/%ED%95%9C%EA%B8%80%EC%95%B1/METADATA#pkg:pypi/orjson@3.13.0",
+        "path:opt/%EB%B3%B4%EC%95%88%EC%95%B1/METADATA#pkg:pypi/orjson@3.13.0",
+    }
+
+
+@pytest.mark.parametrize(("repeat", "accepted"), ((100, True), (120, False)))
+def test_unicode_package_locations_respect_encoded_resource_limit(
+    repeat: int, accepted: bool
+) -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = (f"opt/{'한' * repeat}/METADATA", f"opt/{'글' * repeat}/METADATA")
+    raw = _python_package_report(image_id, paths)
+    if not accepted:
+        with pytest.raises(ImageScanError, match="image_report_invalid_finding"):
+            parse_trivy_json(raw, expected_image_id=image_id)
+        return
+    parsed = parse_trivy_json(raw, expected_image_id=image_id)
+    resources = tuple(
+        item.image_resource for item in parsed.findings if item.rule_id == "CVE-2026-12346"
+    )
+    assert len(resources) == 2
+    assert all(resource is not None and len(resource) <= 1024 for resource in resources)
+
+
+@pytest.mark.parametrize(
+    "control",
+    (
+        "\x00",
+        "\t",
+        "\n",
+        "\x7f",
+        "\x85",
+        "\u061c",
+        "\u200e",
+        "\u200f",
+        "\u202a",
+        "\u202b",
+        "\u202c",
+        "\u202d",
+        "\u202e",
+        "\u2066",
+        "\u2067",
+        "\u2068",
+        "\u2069",
+    ),
+)
+def test_trivy_rejects_controls_in_unicode_package_path(control: str) -> None:
+    image_id = "sha256:" + "a" * 64
+    path = f"opt/한글앱{control}/METADATA"
+    with pytest.raises(ImageScanError, match="image_report_invalid_(package_path|field)"):
+        parse_trivy_json(_python_package_report(image_id, (path,)), expected_image_id=image_id)
+
+
+@pytest.mark.parametrize("change", ({}, {"Severity": "CRITICAL"}, {"FixedVersion": "3.14.0"}))
+def test_trivy_rejects_duplicate_record_for_same_installed_package(
+    change: dict[str, str],
+) -> None:
+    image_id = "sha256:" + "a" * 64
+    path = "opt/checkov/lib/python3.11/site-packages/orjson-3.13.0.dist-info/METADATA"
+    report = json.loads(_python_package_report(image_id, (path, path)))
+    report["Results"][1]["Vulnerabilities"][1].update(change)
+    with pytest.raises(ImageScanError, match="image_report_duplicate_finding"):
+        parse_trivy_json(_json(report), expected_image_id=image_id)
+
+
+def test_trivy_rejects_ambiguous_duplicate_without_package_path() -> None:
+    image_id = "sha256:" + "a" * 64
+    raw = _python_package_report(image_id, ("app/METADATA", "opt/checkov/METADATA"))
+    report = json.loads(raw)
+    del report["Results"][1]["Vulnerabilities"][0]["PkgPath"]
+    with pytest.raises(ImageScanError, match="image_report_duplicate_finding"):
+        parse_trivy_json(_json(report), expected_image_id=image_id)
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/opt/checkov/METADATA",
+        "../METADATA",
+        "opt/../METADATA",
+        "opt/한글앱/../METADATA",
+        "opt/한글앱\\..\\METADATA",
+        "opt/./METADATA",
+        "opt//METADATA",
+        "C:/METADATA",
+        "opt/METADATA\n",
+        "opt/METADATA\u202e",
+    ),
+)
+def test_trivy_rejects_invalid_installed_package_path(path: str) -> None:
+    image_id = "sha256:" + "a" * 64
+    with pytest.raises(ImageScanError, match="image_report_invalid_(package_path|field)"):
+        parse_trivy_json(_python_package_report(image_id, (path,)), expected_image_id=image_id)
+
+
+def test_trivy_package_path_encoding_is_unambiguous() -> None:
+    image_id = "sha256:" + "a" * 64
+    paths = ("opt/app #1/METADATA", "opt/app%20%231/METADATA")
+    parsed = parse_trivy_json(_python_package_report(image_id, paths), expected_image_id=image_id)
+    resources = {
+        item.image_resource for item in parsed.findings if item.rule_id == "CVE-2026-12346"
+    }
+    assert resources == {
+        "path:opt/app%20%231/METADATA#pkg:pypi/orjson@3.13.0",
+        "path:opt/app%2520%25231/METADATA#pkg:pypi/orjson@3.13.0",
+    }
+
+
 def test_unknown_severity_is_explicit_and_conservative() -> None:
     image_id = "sha256:" + "a" * 64
     report = json.loads(_report(image_id))

@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/taehyeon-git/SecRAGraph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/taehyeon-git/SecRAGraph/actions/workflows/ci.yml) · [Code Scanning](https://github.com/taehyeon-git/SecRAGraph/security/code-scanning) · [상세 아키텍처](docs/architecture.md) · [평가·재현](docs/demo.md)
 
-**코드부터 의존성·설정·배포 이미지까지 검사하고, 결과의 근거와 검사 범위를 함께 보여주는 DevSecOps 포트폴리오입니다.** 회원은 파일이나 ZIP을 업로드해 보고서를 저장·조회할 수 있고, CLI는 로컬 파일·디렉터리를 검사합니다. LangGraph는 검사와 근거 보강을 조정합니다.
+**SecRAGraph는 코드·의존성·비밀정보·설정·컨테이너 이미지와 테스트 API의 보안 검사 결과를 한곳에 모으는 DevSecOps 도구입니다.** LangGraph가 검사와 보고서 생성을 조정하고, RAG가 관련 보안 문서의 출처를 연결합니다.
+
+회원은 웹·API에서 파일이나 ZIP을 업로드하고 자신의 보고서를 조회합니다. CLI는 로컬 파일·디렉터리를 검사하며, 신뢰된 CLI·CI에서는 Git 이력·테스트 API·배포 이미지까지 검사 범위를 넓힙니다.
 
 ## 문제 정의
 
@@ -28,26 +30,54 @@ uv run --frozen security-review scan examples/insecure/sample.py --format markdo
 
 ## 핵심 아키텍처
 
-회원 업로드와 CLI는 같은 LangGraph 검사 흐름을 사용합니다. 그림에는 각 단계의 역할만 짧게 표시하고, 실제 검사 도구와 별도 CI 검사는 아래 표에 정리했습니다.
+회원 업로드와 로컬 CLI의 소스 검사 경로입니다. **입력 → 검사 → 근거 보강 → 보고서**의 네 영역을 따라 읽으면 됩니다. 검사 영역의 분기는 엔진별 역할과 결과의 합류를 나타냅니다.
 
 ```mermaid
 flowchart TB
-  API["회원 업로드"] --> AUTH["로그인 확인"]
-  AUTH --> VALIDATE
-  CLI["로컬 CLI"] --> VALIDATE["입력 검증"]
-
-  subgraph GRAPH["LangGraph 검사 흐름"]
-    direction TB
-    VALIDATE --> SNAP["파일 스냅샷"]
-    SNAP --> DETECT["정적 검사<br/>SAST · 비밀 · 설정"]
-    DETECT --> FINDING["Finding 통합"]
-    FINDING --> OSV["패키지 검사<br/>OSV.dev"]
-    OSV --> EVIDENCE["CWE · RAG 근거<br/>Qdrant 선택"]
-    EVIDENCE --> REPORT["위험도 · 보고서"]
+  subgraph INPUT["01 · 입력과 검증"]
+    direction LR
+    API["회원 API<br/>로그인 · 업로드"] --> VALIDATE["입력 검증<br/>경로 · 크기 · 형식"]
+    CLI["로컬 CLI<br/>파일 · 디렉터리"] --> VALIDATE
   end
 
-  REPORT --> FORMAT["JSON · Markdown · SARIF"]
-  REPORT --> STORE["회원 API<br/>PostgreSQL 저장 · 조회"]
+  subgraph SCAN["02 · LangGraph — 검사와 정규화"]
+    direction RL
+    SNAP["파일 스냅샷"] --> SAST["SAST<br/>Opengrep<br/>Python 흐름"]
+    SNAP --> SECRET["비밀정보<br/>Gitleaks"]
+    SNAP --> IAC["설정 검사<br/>Checkov<br/>Compose"]
+    SAST --> FINDING["Finding 통합<br/>상태 · 검사 범위"]
+    SECRET --> FINDING
+    IAC --> FINDING
+  end
+
+  subgraph EVIDENCE["03 · LangGraph — 의존성과 근거"]
+    direction LR
+    OSV["SCA · OSV.dev<br/>잠금 파일의 버전"] --> CWE["공식 CWE 수집<br/>MITRE · 캐시"]
+    CWE --> RAG["RAG 출처 보강<br/>Qdrant · 선택"]
+  end
+
+  subgraph OUTPUT["04 · 위험도와 결과 활용"]
+    direction RL
+    REPORT["위험도 계산<br/>ScanReport 생성"] --> FORMAT["보고서<br/>JSON · SARIF<br/>Markdown"]
+    REPORT --> STORE[("회원 보고서<br/>PostgreSQL")]
+    STORE --> VIEW["웹 · API<br/>소유자별 조회"]
+  end
+
+  INPUT --> SCAN --> EVIDENCE --> OUTPUT
+
+  classDef entry fill:#eff6ff,stroke:#2563eb,color:#172554
+  classDef engine fill:#f0fdfa,stroke:#0f766e,color:#134e4a
+  classDef evidence fill:#faf5ff,stroke:#9333ea,color:#581c87
+  classDef result fill:#fff7ed,stroke:#ea580c,color:#7c2d12
+  class API,CLI,VALIDATE entry
+  class SNAP,SAST,SECRET,IAC,FINDING engine
+  class OSV,CWE,RAG evidence
+  class REPORT,FORMAT,STORE,VIEW result
+
+  style INPUT fill:transparent,stroke:#94a3b8
+  style SCAN fill:transparent,stroke:#94a3b8
+  style EVIDENCE fill:transparent,stroke:#94a3b8
+  style OUTPUT fill:transparent,stroke:#94a3b8
 ```
 
 제출 코드는 실행하지 않고 파일을 읽어 검사합니다. Git 이력·테스트 API·이미지 검사는 별도의 신뢰된 CLI·CI 경로에서 실행합니다. 회원 요청으로 임의의 URL이나 이미지 빌드를 실행할 수는 없습니다.
@@ -106,13 +136,17 @@ uv run pytest tests/unit/docs/test_documentation.py tests/e2e/test_cli.py
 
 [CI](.github/workflows/ci.yml)는 품질·단위/통합 테스트·스캐너 회귀·의존성·DAST·이미지/SBOM·Git 이력 검사를 실행합니다. [CodeQL](.github/workflows/security-scan.yml)은 별도 워크플로입니다. 둘 다 PR·`main` push·수동 실행에서 동작하며 주간 예약 실행은 없습니다. 신뢰된 `main` 실행에서 검사별 증거 아티팩트를 게시하고, 선행 작업이 모두 통과하면 합산한 파이프라인 벤치마크를 게시합니다.
 
+수정 안정판이 아직 없는 Pillow는 공식 수정 빌드를 고정해 사용합니다. Checkov의 Policy Sentry에는 상위 프로젝트의 JSON 파서 교체를 반영했습니다. 두 패키지의 [출처·라이선스·해시](https://github.com/taehyeon-git/SecRAGraph/releases/tag/dependency-builds-20261223)를 보존하고, 실제 연산과 정책 검사 회귀 테스트를 CI에서 실행합니다.
+
+이미지의 미수정 위험 28개 식별자는 소유자가 승인한 [30일 예외](data/security/container-image-exceptions.json)에 따라 **2027-01-23 05:52:46 UTC**까지 한시적으로 허용합니다. 모든 발견 항목은 보고서에 남고, 승인 범위 밖의 새 고위험·미상 패키지 항목과 차단 대상 설정 오류는 계속 차단합니다. 만료되면 남아 있는 해당 항목도 다시 차단합니다.
+
 ## 한계
 
 - **탐지 범위:** Python 파일 간 분석은 정적 로컬 import와 지원 함수·sink에 한정됩니다. 다른 언어의 파일 간 흐름과 복잡한 동적 호출은 놓칠 수 있습니다. DAST의 응답 비교도 불안정한 응답이나 차이가 드러나지 않는 취약점을 놓칠 수 있습니다.
 - **근거와 평가:** OSV는 지원 잠금 파일의 정확한 버전을 조회합니다. 모델 답변의 품질은 별도 검증이 필요하며, 작성자 회귀 사례의 FP·FN이 0이어도 일반적인 탐지 성능을 보장하지 않습니다.
 - **배포:** 회원 로그인은 로컬 데모용입니다. 속도 제한·MFA·계정 복구가 없어 인터넷 공개용으로 준비되지 않았습니다. 외부 검사기는 API 컨테이너와 네트워크 네임스페이스를 공유합니다.
-- **이미지 권고:** 재검사 결과 HIGH 44건·UNKNOWN 5건이 남았습니다. Debian 패키지의 서로 다른 권고 14개와 Checkov `ecdsa` 1건을 계속 추적합니다. CI 기준선은 새 고위험 항목을 차단하지만 기존 항목을 해결하지 않습니다. 권고만으로 실제 악용 가능성이 증명되지는 않습니다.
+- **이미지 권고:** OpenSSL·glibc·SQLite 등에는 Debian Trixie 수정 패키지가 없는 권고가 남아 있고, Checkov의 `ecdsa` 권고도 추적 중입니다. 위의 2026-11-16 수치는 당시 비교 기록이며, 현재 상태는 해당 이미지와 최신 DB로 다시 검사해야 합니다. CI는 승인 범위 밖의 새 고위험 항목을 차단하고 기존 기준선·한시적 예외 항목도 보고서에 남깁니다. 권고만으로 실제 악용 가능성이 증명되지는 않습니다.
 
 ## 출처와 기여
 
-팀 교육 프로젝트 `rag-documents`와 `security-agent-langgraph`의 접근을 독립적으로 통합했습니다. 팀 결과를 개인 단독 성과로 표시하지 않습니다. 직접 기여와 기존 프로젝트의 경계는 [출처와 크레딧](docs/origins-and-credits.md)에 기록했고, [MIT 라이선스](LICENSE)는 새로 작성한 SecRAGraph 코드에 적용됩니다.
+`rag-documents`와 `security-agent-langgraph` 팀 프로젝트의 접근을 바탕으로 검사·근거 검색·보고서 기능을 통합했습니다. 원본 프로젝트와 추가 구현의 범위는 [출처와 크레딧](docs/origins-and-credits.md)에 기록했습니다. [MIT 라이선스](LICENSE)는 새로 작성한 SecRAGraph 코드에 적용됩니다.

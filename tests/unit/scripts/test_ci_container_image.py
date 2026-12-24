@@ -6,7 +6,8 @@ import hashlib
 import json
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from scripts.ci_container_image import (
     GateError,
     evaluate_gate,
     load_baseline,
+    load_exceptions,
     verify_artifacts,
     verify_baseline_unchanged,
     verify_normalized_report,
@@ -145,6 +147,28 @@ def test_new_advisory_and_severity_escalation_fail() -> None:
     elevated = _identity(severity="CRITICAL")
     assert len(evaluate_gate(_manifest([old, new]), _baseline([old])).new_severe) == 1
     assert len(evaluate_gate(_manifest([elevated]), _baseline([old])).new_severe) == 1
+
+
+@pytest.mark.parametrize("baseline_has_path", (False, True))
+def test_separate_installation_of_existing_vulnerable_package_is_blocked(
+    baseline_has_path: bool,
+) -> None:
+    old = {
+        **_identity(),
+        "result_type": "python-pkg",
+        "package_identity": "path:app/.venv/METADATA#pkg:pypi/example@1.0",
+    }
+    new = {**old, "package_identity": "path:opt/checkov/METADATA#pkg:pypi/example@1.0"}
+    manifest = _manifest([old, new])
+    verify_normalized_report(manifest, json.dumps(_report([old, new], manifest)).encode())
+    baseline_identity = (
+        old if baseline_has_path else {**old, "package_identity": "pkg:pypi/example@1.0"}
+    )
+    decision = evaluate_gate(manifest, _baseline([baseline_identity]))
+    assert decision.total_severe == 2
+    assert len(decision.new_severe) == (1 if baseline_has_path else 2)
+    assert new["package_identity"] in {item.package_identity for item in decision.new_severe}
+    assert decision.blocked
 
 
 def test_removed_baseline_finding_passes() -> None:
@@ -308,3 +332,175 @@ def test_missing_base_baseline_is_not_general_waiver(tmp_path: Path) -> None:
     path.write_text(json.dumps(_baseline([])), encoding="utf-8")
     with pytest.raises(BaselineError):
         verify_baseline_unchanged(path, base_sha=base_sha, repo_root=tmp_path)
+
+
+def _approved_exceptions() -> dict[str, object]:
+    path = Path(__file__).resolve().parents[3] / ci_container_image.EXCEPTIONS_PATH
+    return load_exceptions(path)
+
+
+def test_reviewed_exceptions_cover_only_the_approved_28_records() -> None:
+    policy = _approved_exceptions()
+    identities = policy["identities"]
+    assert len(identities) == 28
+    assert sum(item["upstream_severity"] == "HIGH" for item in identities) == 6
+    assert sum(item["upstream_severity"] == "UNKNOWN" for item in identities) == 22
+    assert policy["approved_at"] == "2026-12-24T05:52:46Z"
+    assert policy["expires_at"] == "2027-01-23T05:52:46Z"
+    manifest = _manifest(identities)
+    before = deepcopy(manifest)
+    assert len(evaluate_gate(manifest, _baseline([])).new_severe) == 28
+    decision = evaluate_gate(
+        manifest,
+        _baseline([]),
+        exceptions=policy,
+        now=datetime(2026, 12, 24, 5, 52, 46, tzinfo=UTC),
+    )
+    assert decision.total_severe == 28
+    assert len(decision.accepted_risks) == 28
+    assert not decision.blocked
+    assert manifest == before
+
+
+@pytest.mark.parametrize(
+    ("offset", "accepted"),
+    (
+        (timedelta(0), True),
+        (timedelta(days=30) - timedelta(microseconds=1), True),
+        (timedelta(days=30), False),
+        (timedelta(days=31), False),
+    ),
+)
+def test_risk_acceptance_expires_at_the_exact_utc_boundary(
+    offset: timedelta, accepted: bool
+) -> None:
+    policy = _approved_exceptions()
+    decision = evaluate_gate(
+        _manifest(policy["identities"]),
+        _baseline([]),
+        exceptions=policy,
+        now=datetime(2026, 12, 24, 5, 52, 46, tzinfo=UTC) + offset,
+    )
+    assert len(decision.accepted_risks) == (28 if accepted else 0)
+    assert len(decision.new_severe) == (0 if accepted else 28)
+    assert decision.blocked is not accepted
+
+
+def test_approval_does_not_apply_before_it_starts_or_with_a_naive_clock() -> None:
+    policy = _approved_exceptions()
+    for instant in (datetime(2026, 12, 23, tzinfo=UTC), datetime(2026, 12, 25)):
+        with pytest.raises(GateError, match="not yet valid"):
+            evaluate_gate(_manifest([]), _baseline([]), exceptions=policy, now=instant)
+
+
+def test_expired_approval_does_not_block_an_image_that_removed_the_risks() -> None:
+    decision = evaluate_gate(
+        _manifest([]),
+        _baseline([]),
+        exceptions=_approved_exceptions(),
+        now=datetime(2027, 1, 24, tzinfo=UTC),
+    )
+    assert not decision.blocked
+    assert decision.accepted_risks == ()
+
+
+@pytest.mark.parametrize(
+    "change",
+    (
+        {"advisory_id": "CVE-2099-99999"},
+        {"installed_version": "999.0"},
+        {"package_identity": "pkg:deb/debian/libc6@999.0?arch=amd64"},
+        {"upstream_severity": "CRITICAL"},
+        {"result_type": "python-pkg"},
+    ),
+)
+def test_new_advisory_version_location_or_severity_is_still_blocked(
+    change: dict[str, object],
+) -> None:
+    policy = _approved_exceptions()
+    new = {**policy["identities"][0], **change}
+    decision = evaluate_gate(
+        _manifest([*policy["identities"], new]),
+        _baseline([]),
+        exceptions=policy,
+        now=datetime(2026, 12, 25, tzinfo=UTC),
+    )
+    assert len(decision.accepted_risks) == 28
+    assert len(decision.new_severe) == 1
+    assert decision.blocked
+
+
+def test_approved_advisory_cannot_exempt_an_image_configuration() -> None:
+    policy = _approved_exceptions()
+    config = {
+        **policy["identities"][0],
+        "result_type": "dockerfile",
+        "package_identity": "config:DS001",
+        "installed_version": "",
+        "is_config": True,
+    }
+    decision = evaluate_gate(
+        _manifest([config]),
+        _baseline([]),
+        exceptions=policy,
+        now=datetime(2026, 12, 25, tzinfo=UTC),
+    )
+    assert decision.blocked
+    assert len(decision.blocking_config) == 1
+    assert decision.accepted_risks == ()
+
+
+def test_baseline_and_temporary_approval_are_counted_separately() -> None:
+    policy = _approved_exceptions()
+    old = _identity()
+    decision = evaluate_gate(
+        _manifest([old, *policy["identities"]]),
+        _baseline([old, policy["identities"][0]]),
+        exceptions=policy,
+        now=datetime(2026, 12, 25, tzinfo=UTC),
+    )
+    assert decision.total_severe == 29
+    assert decision.baseline_severe == 2
+    assert len(decision.accepted_risks) == 27
+    assert not decision.blocked
+
+
+@pytest.mark.parametrize("change", ("extend", "add", "remove", "alter", "schema"))
+def test_policy_data_cannot_silently_expand_or_renew_the_approval(
+    tmp_path: Path, change: str
+) -> None:
+    policy = _approved_exceptions()
+    if change == "extend":
+        policy["expires_at"] = "2027-01-24T05:52:46Z"
+    elif change == "add":
+        policy["identities"].append(_identity())
+    elif change == "remove":
+        policy["identities"].pop()
+    elif change == "alter":
+        policy["identities"][0]["installed_version"] = "999.0"
+    else:
+        policy["schema_version"] = True
+    path = tmp_path / "exceptions.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    with pytest.raises(GateError, match="unreviewed"):
+        load_exceptions(path)
+    with pytest.raises(GateError, match="unreviewed"):
+        evaluate_gate(_manifest([]), _baseline([]), exceptions=policy)
+
+
+def test_exception_file_formatting_is_portable_but_duplicate_keys_are_rejected(
+    tmp_path: Path,
+) -> None:
+    policy = _approved_exceptions()
+    path = tmp_path / "exceptions.json"
+    path.write_bytes(json.dumps(policy, indent=4).replace("\n", "\r\n").encode())
+    assert load_exceptions(path) == policy
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'))
+    with pytest.raises(GateError, match="invalid policy JSON"):
+        load_exceptions(path)
+
+
+def test_missing_exception_file_is_not_an_implicit_waiver(tmp_path: Path) -> None:
+    with pytest.raises(GateError, match="missing"):
+        load_exceptions(tmp_path / "missing.json")
