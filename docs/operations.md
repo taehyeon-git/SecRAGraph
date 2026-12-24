@@ -40,9 +40,25 @@ GitHub Actions builds the SecRAGraph runtime image, saves the exact local
 image ID, refreshes the Trivy 0.76.1 advisory DB, scans the tar, and creates
 a CycloneDX SBOM automatically. This is an audit of the built platform image;
 member uploads never invoke Docker or accept an image. The CI job fails on an
-incomplete scan, stale DB, mismatched image identities, new severe package
-advisories or medium-or-higher image configuration findings. The checked-in
+incomplete scan, stale DB, mismatched image identities, unapproved package
+advisories rated HIGH, CRITICAL or UNKNOWN, or image configuration findings
+rated MEDIUM, HIGH, CRITICAL or UNKNOWN. The checked-in
 baseline is not an allowlist that removes existing findings from the report.
+
+The owner approved a fixed 30-day acceptance for the 28 exact identities in
+[`container-image-exceptions.json`](../data/security/container-image-exceptions.json),
+from `2026-12-24T05:52:46Z` until `2027-01-23T05:52:46Z` (exclusive). These
+unfixed risks remain in JSON, Markdown, SARIF and the pipeline benchmark counts.
+The gate logs `accepted_risks` separately from unapproved `new_severe` findings.
+An advisory, installed version, package location, scanner type or severity change
+requires review again; image configuration findings are never covered.
+
+At expiry, remaining accepted identities become blocking again. An image that
+has removed them can still pass. Missing, malformed or unreviewed policy data
+fails closed. The verifier pins the canonical JSON digest, so a data-only edit
+cannot extend the expiry or expand the list. Changes to either policy data or
+verification code require a new explicit policy review. The existing baseline
+is unchanged by this approval, and acceptance does not mark a vulnerability fixed.
 
 For an advanced local reproduction, install the SHA-verified Trivy 0.76.1
 release and run the same steps from a trusted checkout. The `--output-dir`

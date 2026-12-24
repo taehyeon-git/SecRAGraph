@@ -1,8 +1,9 @@
 """Gate a complete normalized image scan against reviewed existing debt.
 
 The baseline is deliberately static: CI never rewrites it, and a PR cannot
-enlarge it by changing the file in its checkout. Raw Trivy output is not read
-or printed here.
+enlarge it by changing the file in its checkout. A separately reviewed, pinned
+30-day risk acceptance can cover exact identities without hiding findings.
+Raw Trivy output is not read or printed here.
 """
 
 from __future__ import annotations
@@ -28,6 +29,11 @@ PREVIOUS_BASELINE_SHA256 = "9a2f7f1e90f7f6a82cdad299cb2df029a92595a99aa9bebb6449
 REVIEWED_BASELINE_SHA256 = "0da9f8d9c2897b52a9f1de3dda9ba67dac7e9e69289a4eee56a67ef16b9d6a71"
 TRIVY_VERSION = "0.76.1"
 BASELINE_PATH = Path("data/security/container-image-baseline.json")
+EXCEPTIONS_PATH = Path("data/security/container-image-exceptions.json")
+# Canonical JSON digest of the owner's explicit 30-day approval in PR #31.
+# Changing this policy or its verification code requires a new policy review.
+REVIEWED_EXCEPTIONS_SHA256 = "ac13409ba10f92fa3f8e2b86300fbf9d45b1ef71bac81eb5edd5049703a8164f"
+MAX_ACCEPTED_RISKS = 28
 MAX_POLICY_BYTES = 8 * 1024 * 1024
 MAX_IDENTITIES = 10_000
 SEVERE = frozenset({"HIGH", "CRITICAL", "UNKNOWN"})
@@ -65,6 +71,7 @@ class GateDecision:
     baseline_severe: int
     new_severe: tuple[Identity, ...]
     blocking_config: tuple[Identity, ...]
+    accepted_risks: tuple[Identity, ...] = ()
 
     @property
     def blocked(self) -> bool:
@@ -163,6 +170,83 @@ def load_baseline(path: Path) -> dict[str, Any]:
     if tuple(sorted(identities)) != identities:
         raise BaselineError("baseline identities must be sorted")
     return payload
+
+
+def _exception_policy(
+    payload: dict[str, Any],
+) -> tuple[tuple[Identity, ...], datetime, datetime]:
+    """Validate the exact reviewed policy, including its fixed 30-day window."""
+
+    try:
+        canonical = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        ).encode("utf-8")
+        if hashlib.sha256(canonical).hexdigest() != REVIEWED_EXCEPTIONS_SHA256:
+            raise ValueError("unreviewed policy")
+        if (
+            set(payload)
+            != {
+                "schema_version",
+                "scanner",
+                "scanner_version",
+                "approval_reference",
+                "approved_by",
+                "approved_at",
+                "expires_at",
+                "source_revision",
+                "reason",
+                "identities",
+            }
+            or type(payload["schema_version"]) is not int
+            or payload["schema_version"] != 1
+            or payload["scanner"] != "trivy"
+            or payload["scanner_version"] != TRIVY_VERSION
+        ):
+            raise ValueError("invalid approval metadata")
+        identities = _identities(payload["identities"])
+        if (
+            not 0 < len(identities) <= MAX_ACCEPTED_RISKS
+            or tuple(sorted(identities)) != identities
+            or any(
+                item.is_config
+                or item.result_type != "debian"
+                or not item.package_identity.startswith("pkg:deb/debian/")
+                or item.upstream_severity not in SEVERE
+                for item in identities
+            )
+        ):
+            raise ValueError("invalid approval scope")
+        dates: list[datetime] = []
+        for field in ("approved_at", "expires_at"):
+            value = payload[field]
+            if not isinstance(value, str):
+                raise ValueError("invalid approval time")
+            instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if instant.tzinfo is None or instant.utcoffset() != timedelta(0):
+                raise ValueError("approval time must be UTC")
+            dates.append(instant)
+        approved_at, expires_at = dates
+        if expires_at - approved_at != timedelta(days=30):
+            raise ValueError("approval must last exactly 30 days")
+    except (KeyError, TypeError, ValueError) as error:
+        raise GateError("invalid or unreviewed image risk acceptance") from error
+    return identities, approved_at, expires_at
+
+
+def load_exceptions(path: Path) -> dict[str, Any]:
+    """Load the reviewed acceptance; absence or modification fails closed."""
+
+    payload = _load_json(path, GateError)
+    _exception_policy(payload)
+    return payload
+
+
+def _active_exceptions(payload: dict[str, Any], *, now: datetime) -> set[Identity]:
+    identities, approved_at, expires_at = _exception_policy(payload)
+    if now.tzinfo is None or now < approved_at:
+        raise GateError("image risk acceptance is not yet valid")
+    # Expiration removes the allowance, not the finding. Clean images still pass.
+    return set(identities) if now < expires_at else set()
 
 
 def _validate_manifest(manifest: dict[str, Any]) -> None:
@@ -359,8 +443,14 @@ def verify_normalized_report(manifest: dict[str, Any], raw: bytes) -> None:
             raise GateError("normalized image finding disagrees with gate identity")
 
 
-def evaluate_gate(manifest: dict[str, Any], baseline: dict[str, Any]) -> GateDecision:
-    """Keep pre-existing records visible while blocking new severe ones."""
+def evaluate_gate(
+    manifest: dict[str, Any],
+    baseline: dict[str, Any],
+    *,
+    exceptions: dict[str, Any] | None = None,
+    now: datetime | None = None,
+) -> GateDecision:
+    """Preserve all records and block any severe identity without valid approval."""
 
     _validate_manifest(manifest)
     try:
@@ -376,6 +466,12 @@ def evaluate_gate(manifest: dict[str, Any], baseline: dict[str, Any]) -> GateDec
         item for item in current if not item.is_config and item.upstream_severity in SEVERE
     }
     baseline_severe = set(old)
+    active = (
+        _active_exceptions(exceptions, now=now if now is not None else datetime.now(UTC))
+        if exceptions is not None
+        else set()
+    )
+    accepted_risks = (current_severe - baseline_severe) & active
     blocking_config = tuple(
         sorted(
             item for item in current if item.is_config and item.upstream_severity in BLOCKING_CONFIG
@@ -384,8 +480,9 @@ def evaluate_gate(manifest: dict[str, Any], baseline: dict[str, Any]) -> GateDec
     return GateDecision(
         total_severe=len(current_severe),
         baseline_severe=len(baseline_severe),
-        new_severe=tuple(sorted(current_severe - baseline_severe)),
+        new_severe=tuple(sorted(current_severe - baseline_severe - accepted_risks)),
         blocking_config=blocking_config,
+        accepted_risks=tuple(sorted(accepted_risks)),
     )
 
 
@@ -450,9 +547,10 @@ def main(argv: list[str] | None = None) -> int:
         verify_baseline_unchanged(
             options.baseline, base_sha=options.base_sha, repo_root=options.repo_root
         )
+        exceptions = load_exceptions(options.repo_root / EXCEPTIONS_PATH)
         manifest = _load_json(options.manifest, GateError)
         verify_artifacts(manifest, output_dir=options.manifest.parent)
-        decision = evaluate_gate(manifest, baseline)
+        decision = evaluate_gate(manifest, baseline, exceptions=exceptions)
     except (BaselineError, GateError, OSError) as error:
         print(f"container_gate_error: {error}", file=sys.stderr)
         return 2
@@ -461,7 +559,14 @@ def main(argv: list[str] | None = None) -> int:
         f"severe_total={decision.total_severe} "
         f"baseline_records={decision.baseline_severe} "
         f"new_severe={len(decision.new_severe)} "
+        f"accepted_risks={len(decision.accepted_risks)} "
         f"blocking_config={len(decision.blocking_config)}"
+    )
+    print(
+        "container_risk_acceptance: "
+        f"approved_at={exceptions['approved_at']} "
+        f"expires_at={exceptions['expires_at']} "
+        f"review={exceptions['approval_reference']}"
     )
     print(
         "container_evidence: "
